@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     AIO Runtime Installer — Instala TODOS os runtimes essenciais do Windows via WinGet.
 
@@ -38,9 +38,9 @@
     Instala tudo exceto Java e Vulkan.
 
 .NOTES
-    Autor      : AIO Runtime Installer
-    Versao     : 3.0.0
-    Atualizado : 21/07/2026
+    Autor      : AIO Runtime Installer Contributors
+    Versao     : 3.1.0
+    Atualizado : 21/12/2026
     Requisitos : Windows 10/11, WinGet 1.7+, PowerShell 5.1+
 #>
 
@@ -57,8 +57,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Continue'
-$script:ScriptVersion = '3.0.0'
-$script:ScriptDate    = '21/07/2026'
+$script:ScriptVersion = '3.1.0'
+$script:ScriptDate    = '21/12/2026'
 
 $script:Colors = @{
     Title    = 'Cyan'
@@ -281,7 +281,10 @@ function Request-AdminElevation {
         $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
         if ($Silent)         { $argList += " -Silent" }
         if ($LogPath)        { $argList += " -LogPath `"$LogPath`"" }
-        if ($SkipCategories) { $argList += " -SkipCategories " + ($SkipCategories -join ',') }
+        if ($SkipCategories) {
+            $quotedCats = ($SkipCategories | ForEach-Object { "'$($_ -replace "'", "''")'" }) -join ','
+            $argList += " -SkipCategories $quotedCats"
+        }
 
         try {
             Start-Process powershell.exe -ArgumentList $argList -Verb RunAs -Wait
@@ -501,11 +504,11 @@ function Scan-System {
             }
             elseif ($pkg.ContainsKey('IsStore') -and $pkg.IsStore) {
                 $check = winget list --id $pkg.Id --source msstore --accept-source-agreements 2>&1 | Out-String
-                if (-not ($check -match 'No package found|not found|Nenhum pacote')) { $isInstalled = $true }
+                if ($LASTEXITCODE -eq 0 -and ($check -match [regex]::Escape($pkg.Id))) { $isInstalled = $true }
             }
             else {
                 $check = winget list --id $pkg.Id --exact --accept-source-agreements 2>&1 | Out-String
-                if (-not ($check -match 'No package found|not found|Nenhum pacote')) { $isInstalled = $true }
+                if ($LASTEXITCODE -eq 0 -and ($check -match [regex]::Escape($pkg.Id))) { $isInstalled = $true }
             }
             
             $pkg.IsInstalled = $isInstalled
@@ -576,13 +579,14 @@ function Show-InteractiveMenu {
         }
 
         Write-Host ""
-        $totalPkgs = 0
-        foreach ($key in $selected.Keys) {
-            if ($selected[$key]) {
-                $totalPkgs += $script:RuntimeCatalog[$categories[$key]].Packages.Count
+        $pendingPkgs = 0
+        for ($i = 0; $i -lt $categories.Count; $i++) {
+            if ($selected[$i]) {
+                $catPkgs = $script:RuntimeCatalog[$categories[$i]].Packages
+                $pendingPkgs += @($catPkgs | Where-Object { -not ($_.ContainsKey('IsInstalled') -and $_.IsInstalled) }).Count
             }
         }
-        Write-Host "  [i] Total selecionado: $totalPkgs pacotes                         " -ForegroundColor $script:Colors.Warning
+        Write-Host "  [i] Pacotes pendentes selecionados: $pendingPkgs                " -ForegroundColor $script:Colors.Warning
 
         $key = [Console]::ReadKey($true)
 
@@ -614,9 +618,9 @@ function Show-InteractiveMenu {
     }
 
     $result = @()
-    foreach ($key in $selected.Keys) {
-        if ($selected[$key]) {
-            $result += $categories[$key]
+    for ($i = 0; $i -lt $categories.Count; $i++) {
+        if ($selected[$i]) {
+            $result += $categories[$i]
         }
     }
     return $result
@@ -691,9 +695,16 @@ function Show-FinalReport {
     }
 
     Write-Host ""
-    Write-Host "  +==============================================================+" -ForegroundColor $script:Colors.Success
-    Write-Host "  |          *** Processo finalizado com sucesso! ***             |" -ForegroundColor $script:Colors.Success
-    Write-Host "  +==============================================================+" -ForegroundColor $script:Colors.Success
+    if ($failed.Count -gt 0) {
+        Write-Host "  +==============================================================+" -ForegroundColor $script:Colors.Warning
+        Write-Host "  |     [!!] Processo concluido com $($failed.Count) falha(s) — veja o log      |" -ForegroundColor $script:Colors.Warning
+        Write-Host "  +==============================================================+" -ForegroundColor $script:Colors.Warning
+    }
+    else {
+        Write-Host "  +==============================================================+" -ForegroundColor $script:Colors.Success
+        Write-Host "  |          *** Processo finalizado com sucesso! ***             |" -ForegroundColor $script:Colors.Success
+        Write-Host "  +==============================================================+" -ForegroundColor $script:Colors.Success
+    }
     Write-Host ""
 }
 
